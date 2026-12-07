@@ -1,49 +1,39 @@
-
-
-
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-from fastapi.middleware.cors import CORSMiddleware
-import firebase_admin
-from firebase_admin import credentials, firestore
+"""AgriTech FastAPI backend: stores farmer submissions in Firestore."""
 
 import os
+from pathlib import Path
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))  # Get current directory
-json_path = os.path.join(BASE_DIR, "agritech2-83807-firebase-adminsdk-fbsvc-e8016253d0.json")
+import firebase_admin
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from firebase_admin import credentials, firestore
+from pydantic import BaseModel
 
-cred = credentials.Certificate(json_path)  # Use the correct path
-firebase_admin.initialize_app(cred)
-db = firestore.client()
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_CREDENTIALS = BASE_DIR / "agritech2-83807-firebase-adminsdk-fbsvc-e8016253d0.json"
+CREDENTIALS_PATH = Path(os.getenv("FIREBASE_CREDENTIALS", str(DEFAULT_CREDENTIALS)))
 
+if not CREDENTIALS_PATH.exists():
+    raise RuntimeError(
+        "Firebase service-account JSON not found. Download it from the Firebase console "
+        f"and set FIREBASE_CREDENTIALS (looked at {CREDENTIALS_PATH})."
+    )
 
-# Initialize Firebase once
 if not firebase_admin._apps:
-    cred = credentials.Certificate("agritech2-83807-firebase-adminsdk-fbsvc-e8016253d0.json")
-    firebase_admin.initialize_app(cred)
+    firebase_admin.initialize_app(credentials.Certificate(str(CREDENTIALS_PATH)))
 
 db = firestore.client()
 
-app = FastAPI()
+app = FastAPI(title="AgriTech API", version="1.0.0")
 
-@app.get("/")
-def home():
-    return {"message": "FastAPI is working!"}
-
-@app.get("/favicon.ico")
-def favicon():
-    return FileResponse("favicon.ico")
-
-
-
-# CORS Configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 class Farmer(BaseModel):
     name: str
@@ -52,51 +42,50 @@ class Farmer(BaseModel):
     location: str
     budget: float
 
-@app.post("/submit-form/")
-async def submit_form(farmer: Farmer):
-    try:
-        # Store in Firestore
-        doc_ref = db.collection("farmers").add(farmer.dict())
-        
-        # Return success with additional recommendations
-        return {
-            "message": "Data saved successfully!",
-            "doc_id": doc_ref[1].id,
-            "recommendations": {
-                "crops": ["Wheat", "Vegetables"],
-                "budget_allocation": {
-                    "seeds": farmer.budget * 0.4,
-                    "equipment": farmer.budget * 0.3
-                }
-            }
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
-
-
-#chatgpt
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-
-app = FastAPI()
-
-# Define request body model
 class FarmerInput(BaseModel):
     district: str
     land_size: float
     budget: float
 
+
+@app.get("/")
+def home():
+    return {"message": "AgriTech API is running"}
+
+
+@app.post("/submit-form/")
+async def submit_form(farmer: Farmer):
+    try:
+        _, doc_ref = db.collection("farmers").add(farmer.model_dump())
+        return {
+            "message": "Data saved successfully!",
+            "doc_id": doc_ref.id,
+            "recommendations": {
+                "crops": ["Wheat", "Vegetables"],
+                "budget_allocation": {
+                    "seeds": farmer.budget * 0.4,
+                    "equipment": farmer.budget * 0.3,
+                },
+            },
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
 @app.post("/submit")
 async def process_farmer_data(data: FarmerInput):
-    # Simulating some processing
-    recommendation = {
-        "district": data.district,
-        "recommended_crops": ["Wheat", "Rice", "Maize"],  # Example crops
-        "estimated_profit": data.land_size * 5000  # Example calculation
+    return {
+        "message": "Data received",
+        "recommendation": {
+            "district": data.district,
+            "recommended_crops": ["Wheat", "Rice", "Maize"],
+            "estimated_profit": data.land_size * 5000,
+        },
     }
-    return {"message": "Data received", "recommendation": recommendation}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=8000)
